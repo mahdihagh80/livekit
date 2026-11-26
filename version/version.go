@@ -15,3 +15,9 @@
 package version
 
 const Version = "1.13.11"
+
+// GCOverAssistKiB is the Go runtime's minimum GC mark-assist work
+// (runtime.gcOverAssistWork) in KiB. The stock runtime uses 64; the Dockerfile
+// patches the runtime source and sets this with -ldflags -X so a running server
+// reports which runtime it was built with.
+var GCOverAssistKiB = "64"

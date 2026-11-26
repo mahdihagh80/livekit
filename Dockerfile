@@ -29,6 +29,25 @@ WORKDIR /workspace
 # if go.mod ever requires a newer version, so the pinned image stays authoritative.
 ENV GOTOOLCHAIN=local
 
+# Patch the Go runtime's minimum GC mark-assist work (runtime.gcOverAssistWork,
+# stock 64 KiB). During a mark every goroutine that allocates pays at least this
+# much scan work once; with ~40k goroutines the forced GC starves the app of CPUs
+# for ~250 ms. `go build -a` below compiles the standard library from this GOROOT's
+# source, so editing the source is enough (no toolchain rebuild).
+#
+# Use --build-arg GC_OVERASSIST_KIB=64 for a stock runtime. The build fails if the
+# expected line is missing (e.g. after a Go upgrade), so the patch can't silently
+# drop out. The value is stamped into the binary and logged at startup.
+ARG GC_OVERASSIST_KIB=1
+RUN set -eu; \
+    case "$GC_OVERASSIST_KIB" in ''|*[!0-9]*) echo "GC_OVERASSIST_KIB must be a whole number of KiB" >&2; exit 1;; esac; \
+    if [ "$GC_OVERASSIST_KIB" -lt 1 ] || [ "$GC_OVERASSIST_KIB" -gt 64 ]; then echo "GC_OVERASSIST_KIB must be 1..64" >&2; exit 1; fi; \
+    f="$(go env GOROOT)/src/runtime/mgcpacer.go"; \
+    grep -q 'gcOverAssistWork = 64 << 10$' "$f" || { echo "$f: expected 'gcOverAssistWork = 64 << 10'; re-check the patch for this Go version" >&2; exit 1; }; \
+    sed -i "s/gcOverAssistWork = 64 << 10\$/gcOverAssistWork = ${GC_OVERASSIST_KIB} << 10/" "$f"; \
+    grep -q "gcOverAssistWork = ${GC_OVERASSIST_KIB} << 10\$" "$f"; \
+    echo "Go runtime: $(go env GOVERSION), gcOverAssistWork = ${GC_OVERASSIST_KIB} KiB"
+
 # Copy the Go Modules manifests
 COPY go.mod go.mod
 COPY go.sum go.sum
@@ -42,7 +61,9 @@ COPY pkg/ pkg/
 COPY test/ test/
 COPY version/ version/
 
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GO111MODULE=on go build -a -o livekit-server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GO111MODULE=on go build -a \
+    -ldflags "-X github.com/livekit/livekit-server/version.GCOverAssistKiB=${GC_OVERASSIST_KIB}" \
+    -o livekit-server ./cmd/server
 
 FROM alpine:3.24.3@sha256:c6b073f8e9e58d881f6ffba6ebf3b9ebd60b9e7d6e8337018c0e68bb5c356873
 

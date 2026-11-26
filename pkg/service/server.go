@@ -305,6 +305,8 @@ func (s *LivekitServer) Start() error {
 		"nodeID", s.currentNode.NodeID(),
 		"nodeIP", s.currentNode.NodeIP(),
 		"version", version.Version,
+		"goVersion", runtime.Version(),
+		"gcOverAssistKiB", version.GCOverAssistKiB,
 	}
 	if s.config.BindAddresses != nil {
 		values = append(values, "bindAddresses", s.config.BindAddresses)
