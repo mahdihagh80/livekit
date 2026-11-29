@@ -1,0 +1,171 @@
+// Copyright 2026 LiveKit, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This file is not part of the livekit-server build; the .go.in name keeps the
+// go tool away from it. build/goruntime/apply.sh copies it to
+// GOROOT/src/runtime/lkgctune.go in the Docker builder stage, so it is compiled
+// as part of package runtime.
+//
+// GC tuning knobs, read from the environment once at startup (schedinit, right
+// after GOGC and GOMEMLIMIT are read). A malformed value makes the process exit
+// at startup, like a malformed GOMEMLIMIT does.
+//
+//	LK_GC_ASSIST_MIN_KIB    Minimum scan work of one GC mark assist, in KiB
+//	                        (1..65536; stock 64). Every goroutine that allocates
+//	                        during a mark pays at least this much once, so with
+//	                        tens of thousands of goroutines the stock value takes
+//	                        most CPUs at the start of each mark.
+//	LK_GC_FORCE_PERIOD_SEC  Maximum seconds between two GCs (10..86400; stock
+//	                        120). A GC still starts earlier if the heap reaches
+//	                        its GOGC/GOMEMLIMIT goal.
+//	LK_GC_ASSIST_OFF_BELOW  Skip mark assists while memory in use is below this
+//	                        fraction of GOMEMLIMIT, e.g. 0.7 (0..1, up to three
+//	                        decimals). The background mark workers then finish
+//	                        the cycle alone. Unset or 0: assists as stock. Has no
+//	                        effect without a memory limit.
+//
+// When any knob is set, the effective values are printed to stderr once at
+// startup, prefixed with "lkgc:".
+
+package runtime
+
+import (
+	"internal/runtime/math"
+	"internal/strconv"
+)
+
+// gcOverAssistWork determines how many extra units of scan work a GC assist
+// does when an assist happens. This amortizes the cost of an assist by
+// pre-paying for this many bytes of future allocations. Stock Go has this as a
+// 64 KiB constant in mgcpacer.go; apply.sh removes that and it lives here so
+// LK_GC_ASSIST_MIN_KIB can set it.
+var gcOverAssistWork int64 = 64 << 10
+
+// lkAssistOffBelowPermille is LK_GC_ASSIST_OFF_BELOW in thousandths. 0 means
+// assists are never skipped.
+var lkAssistOffBelowPermille int64
+
+// lkGCTuneInit reads the LK_GC_* knobs. Called from schedinit after gcinit.
+func lkGCTuneInit() {
+	set := false
+
+	if s := gogetenv("LK_GC_ASSIST_MIN_KIB"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > 64<<10 {
+			print("LK_GC_ASSIST_MIN_KIB=", s, "\n")
+			throw("malformed LK_GC_ASSIST_MIN_KIB: want a whole number of KiB in 1..65536")
+		}
+		gcOverAssistWork = int64(n) << 10
+		set = true
+	}
+
+	if s := gogetenv("LK_GC_FORCE_PERIOD_SEC"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 10 || n > 86400 {
+			print("LK_GC_FORCE_PERIOD_SEC=", s, "\n")
+			throw("malformed LK_GC_FORCE_PERIOD_SEC: want whole seconds in 10..86400")
+		}
+		forcegcperiod = int64(n) * 1e9
+		set = true
+	}
+
+	if s := gogetenv("LK_GC_ASSIST_OFF_BELOW"); s != "" {
+		pm, ok := lkParseFraction(s)
+		if !ok {
+			print("LK_GC_ASSIST_OFF_BELOW=", s, "\n")
+			throw("malformed LK_GC_ASSIST_OFF_BELOW: want a fraction of GOMEMLIMIT in 0..1, e.g. 0.7")
+		}
+		lkAssistOffBelowPermille = pm
+		set = true
+	}
+
+	if !set {
+		return
+	}
+	print("lkgc: assist_min_kib=", gcOverAssistWork>>10,
+		" force_period_sec=", forcegcperiod/1e9,
+		" assist_off_below_permille=", lkAssistOffBelowPermille)
+	limit := gcController.memoryLimit.Load()
+	if limit == math.MaxInt64 {
+		print(" memory_limit=off")
+		if lkAssistOffBelowPermille != 0 {
+			print(" (assist_off_below has no effect without GOMEMLIMIT)")
+		}
+	} else {
+		print(" memory_limit=", limit)
+		if lkAssistOffBelowPermille != 0 {
+			print(" assists_off_while_in_use_below=", limit/1000*lkAssistOffBelowPermille)
+		}
+	}
+	print("\n")
+}
+
+// lkParseFraction parses "0", "1", "0.7", ".7", "0.875" (at most three
+// decimals) into thousandths, 0..1000.
+func lkParseFraction(s string) (int64, bool) {
+	whole, frac := s, ""
+	for i := 0; i < len(s); i++ {
+		if s[i] == '.' {
+			whole, frac = s[:i], s[i+1:]
+			break
+		}
+	}
+	if whole == "" && frac == "" || len(frac) > 3 {
+		return 0, false
+	}
+	var pm int64
+	switch whole {
+	case "", "0":
+	case "1":
+		pm = 1000
+	default:
+		return 0, false
+	}
+	scale := int64(100)
+	for i := 0; i < len(frac); i++ {
+		c := frac[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		pm += int64(c-'0') * scale
+		scale /= 10
+	}
+	if pm > 1000 {
+		return 0, false
+	}
+	return pm, true
+}
+
+// lkAssistOff reports whether gcAssistAlloc should skip mark assists because
+// memory in use is below LK_GC_ASSIST_OFF_BELOW of the memory limit. "In use"
+// is the memory the runtime counts against GOMEMLIMIT (mappedReady) minus free
+// heap pages it could hand back to the OS (heapFree). Without a memory limit
+// it never skips.
+func lkAssistOff() bool {
+	pm := lkAssistOffBelowPermille
+	if pm == 0 {
+		return false
+	}
+	limit := gcController.memoryLimit.Load()
+	if limit == math.MaxInt64 {
+		return false
+	}
+	mapped := gcController.mappedReady.Load()
+	free := gcController.heapFree.load()
+	var used uint64
+	if mapped > free {
+		used = mapped - free
+	}
+	return used < uint64(limit/1000*pm)
+}

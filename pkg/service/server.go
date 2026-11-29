@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	httppprof "net/http/pprof"
+	"os"
 	"runtime"
 	"runtime/pprof"
 	"strconv"
@@ -305,6 +306,8 @@ func (s *LivekitServer) Start() error {
 		"nodeID", s.currentNode.NodeID(),
 		"nodeIP", s.currentNode.NodeIP(),
 		"version", version.Version,
+		"goVersion", runtime.Version(),
+		"goRuntimePatch", version.GoRuntimePatch,
 	}
 	if s.config.BindAddresses != nil {
 		values = append(values, "bindAddresses", s.config.BindAddresses)
@@ -332,6 +335,13 @@ func (s *LivekitServer) Start() error {
 		values = append(values, "region", s.config.Region)
 	}
 	logger.Infow("starting LiveKit server", values...)
+	if version.GoRuntimePatch == "" {
+		for _, k := range []string{"LK_GC_ASSIST_MIN_KIB", "LK_GC_FORCE_PERIOD_SEC", "LK_GC_ASSIST_OFF_BELOW"} {
+			if v, ok := os.LookupEnv(k); ok {
+				logger.Warnw("GC knob ignored: this binary uses a stock Go runtime (build with the Dockerfile to get the patched one)", nil, "env", k, "value", v)
+			}
+		}
+	}
 	if runtime.GOOS == "windows" {
 		logger.Infow("Windows detected, capacity management is unavailable")
 	}

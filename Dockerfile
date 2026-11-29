@@ -29,6 +29,16 @@ WORKDIR /workspace
 # if go.mod ever requires a newer version, so the pinned image stays authoritative.
 ENV GOTOOLCHAIN=local
 
+# Patch the Go runtime with GC tuning knobs read from the environment at startup
+# (see build/goruntime/lkgctune.go.in): LK_GC_ASSIST_MIN_KIB, LK_GC_FORCE_PERIOD_SEC
+# and LK_GC_ASSIST_OFF_BELOW. With none of them set the runtime behaves as stock.
+# `go build -a` below compiles the standard library from this GOROOT's source, so
+# editing the source is enough (no toolchain rebuild). apply.sh fails if a stock
+# line it anchors on is missing (e.g. after a Go upgrade), so the patch can't
+# silently drop out.
+COPY build/goruntime/ /tmp/goruntime/
+RUN sh /tmp/goruntime/apply.sh "$(go env GOROOT)" && echo "Go runtime: $(go env GOVERSION)"
+
 # Copy the Go Modules manifests
 COPY go.mod go.mod
 COPY go.sum go.sum
@@ -42,7 +52,9 @@ COPY pkg/ pkg/
 COPY test/ test/
 COPY version/ version/
 
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GO111MODULE=on go build -a -o livekit-server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GO111MODULE=on go build -a \
+    -ldflags "-X github.com/livekit/livekit-server/version.GoRuntimePatch=lkgc" \
+    -o livekit-server ./cmd/server
 
 FROM alpine:3.24.3@sha256:c6b073f8e9e58d881f6ffba6ebf3b9ebd60b9e7d6e8337018c0e68bb5c356873
 
@@ -56,6 +68,14 @@ FROM alpine:3.24.3@sha256:c6b073f8e9e58d881f6ffba6ebf3b9ebd60b9e7d6e8337018c0e68
 RUN apk upgrade --no-cache
 
 COPY --from=builder /workspace/livekit-server /livekit-server
+
+# Defaults for the patched runtime's GC knobs (documented in
+# build/goruntime/lkgctune.go.in); override per deployment. The runtime prints
+# the effective values to stderr at startup ("lkgc: ..."). LK_GC_FORCE_PERIOD_SEC
+# is unset, so GCs are forced every 120 s as in stock Go. LK_GC_ASSIST_OFF_BELOW
+# only takes effect when GOMEMLIMIT is set.
+ENV LK_GC_ASSIST_MIN_KIB=1 \
+    LK_GC_ASSIST_OFF_BELOW=0.7
 
 # Run the binary.
 ENTRYPOINT ["/livekit-server"]
