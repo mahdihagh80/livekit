@@ -171,6 +171,6 @@ tool (
 
 replace github.com/pion/webrtc/v4 => github.com/livekit/webrtc-pion/v4 v4.2.18-warp.7
 
-replace github.com/pion/dtls/v3 => github.com/livekit/dtls/v3 v3.1.5-warp.3
+replace github.com/pion/dtls/v3 => github.com/mahdihagh80/dtls/v3 v3.1.5-warp.3.0.20261202090847-1a787c009bf8
 
 replace github.com/pion/ice/v4 => github.com/livekit/ice/v4 v4.4.0-warp.3
