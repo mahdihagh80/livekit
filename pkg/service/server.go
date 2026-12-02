@@ -336,7 +336,7 @@ func (s *LivekitServer) Start() error {
 	}
 	logger.Infow("starting LiveKit server", values...)
 	if version.GoRuntimePatch == "" {
-		for _, k := range []string{"LK_GC_ASSIST_MIN_KIB", "LK_GC_FORCE_PERIOD_SEC", "LK_GC_ASSIST_OFF_BELOW"} {
+		for _, k := range []string{"LK_GC_ASSIST_MIN_KIB", "LK_GC_FORCE_PERIOD_SEC", "LK_GC_ASSIST_OFF_BELOW", "LK_GC_MARK_PERCENT"} {
 			if v, ok := os.LookupEnv(k); ok {
 				logger.Warnw("GC knob ignored: this binary uses a stock Go runtime (build with the Dockerfile to get the patched one)", nil, "env", k, "value", v)
 			}

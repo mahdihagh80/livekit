@@ -34,6 +34,17 @@
 //	                        decimals). The background mark workers then finish
 //	                        the cycle alone. Unset or 0: assists as stock. Has no
 //	                        effect without a memory limit.
+//	LK_GC_MARK_PERCENT      Share of GOMAXPROCS used by the background mark
+//	                        workers, in percent (1..50; stock 25). With
+//	                        GOMAXPROCS=52, 25 gives 13 dedicated workers and 10
+//	                        gives 5. Fewer workers leave more Ps for goroutines
+//	                        during a mark, but the mark takes longer (the same
+//	                        scan work spread over fewer workers) and the write
+//	                        barrier stays on for that long. Stop-the-world pauses
+//	                        do not depend on it. The pacer uses the same value,
+//	                        so heap-triggered GCs start earlier to finish the
+//	                        longer mark before the heap goal; periodic GCs
+//	                        (LK_GC_FORCE_PERIOD_SEC) are not affected by that.
 //
 // When any knob is set, the effective values are printed to stderr once at
 // startup, prefixed with "lkgc:".
@@ -51,6 +62,20 @@ import (
 // 64 KiB constant in mgcpacer.go; apply.sh removes that and it lives here so
 // LK_GC_ASSIST_MIN_KIB can set it.
 var gcOverAssistWork int64 = 64 << 10
+
+// gcBackgroundUtilization is the CPU share (fraction of GOMAXPROCS) of the
+// background mark workers, and gcGoalUtilization the share the pacer plans
+// for. Stock Go has both as 0.25 constants in mgcpacer.go, with
+// gcGoalUtilization defined as gcBackgroundUtilization; apply.sh removes those
+// and they live here so LK_GC_MARK_PERCENT can set both. They are read at the
+// start and end of each GC cycle, by the pacer when it plans the next trigger,
+// and by the GC CPU limiter. gcinit runs before lkGCTuneInit, but the pacer
+// has no scan history then (runway 0), so nothing computed with the stock
+// value outlives the first cycle.
+var (
+	gcBackgroundUtilization = 0.25
+	gcGoalUtilization       = gcBackgroundUtilization
+)
 
 // lkAssistOffBelowPermille is LK_GC_ASSIST_OFF_BELOW in thousandths. 0 means
 // assists are never skipped.
@@ -90,12 +115,24 @@ func lkGCTuneInit() {
 		set = true
 	}
 
+	if s := gogetenv("LK_GC_MARK_PERCENT"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > 50 {
+			print("LK_GC_MARK_PERCENT=", s, "\n")
+			throw("malformed LK_GC_MARK_PERCENT: want a whole percent of GOMAXPROCS in 1..50")
+		}
+		gcBackgroundUtilization = float64(n) / 100
+		gcGoalUtilization = gcBackgroundUtilization
+		set = true
+	}
+
 	if !set {
 		return
 	}
 	print("lkgc: assist_min_kib=", gcOverAssistWork>>10,
 		" force_period_sec=", forcegcperiod/1e9,
-		" assist_off_below_permille=", lkAssistOffBelowPermille)
+		" assist_off_below_permille=", lkAssistOffBelowPermille,
+		" mark_percent=", int(gcBackgroundUtilization*100+0.5))
 	limit := gcController.memoryLimit.Load()
 	if limit == math.MaxInt64 {
 		print(" memory_limit=off")

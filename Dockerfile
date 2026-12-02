@@ -30,8 +30,9 @@ WORKDIR /workspace
 ENV GOTOOLCHAIN=local
 
 # Patch the Go runtime with GC tuning knobs read from the environment at startup
-# (see build/goruntime/lkgctune.go.in): LK_GC_ASSIST_MIN_KIB, LK_GC_FORCE_PERIOD_SEC
-# and LK_GC_ASSIST_OFF_BELOW. With none of them set the runtime behaves as stock.
+# (see build/goruntime/lkgctune.go.in): LK_GC_ASSIST_MIN_KIB, LK_GC_FORCE_PERIOD_SEC,
+# LK_GC_ASSIST_OFF_BELOW and LK_GC_MARK_PERCENT. With none of them set the runtime
+# behaves as stock.
 # `go build -a` below compiles the standard library from this GOROOT's source, so
 # editing the source is enough (no toolchain rebuild). apply.sh fails if a stock
 # line it anchors on is missing (e.g. after a Go upgrade), so the patch can't
@@ -72,8 +73,9 @@ COPY --from=builder /workspace/livekit-server /livekit-server
 # Defaults for the patched runtime's GC knobs (documented in
 # build/goruntime/lkgctune.go.in); override per deployment. The runtime prints
 # the effective values to stderr at startup ("lkgc: ..."). LK_GC_FORCE_PERIOD_SEC
-# is unset, so GCs are forced every 120 s as in stock Go. LK_GC_ASSIST_OFF_BELOW
-# only takes effect when GOMEMLIMIT is set.
+# and LK_GC_MARK_PERCENT are unset, so GCs are forced every 120 s and the mark
+# workers use 25% of GOMAXPROCS, as in stock Go. LK_GC_ASSIST_OFF_BELOW only takes
+# effect when GOMEMLIMIT is set.
 ENV LK_GC_ASSIST_MIN_KIB=1 \
     LK_GC_ASSIST_OFF_BELOW=0.7
 

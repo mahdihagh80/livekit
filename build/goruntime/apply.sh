@@ -16,7 +16,7 @@
 # Applies the LiveKit GC tuning patch to a Go runtime source tree:
 #   usage: apply.sh GOROOT
 #
-# It adds lkgctune.go (the LK_GC_* env knobs, documented there) and makes three
+# It adds lkgctune.go (the LK_GC_* env knobs, documented there) and makes five
 # anchored edits to stock runtime files. Each anchor must match exactly once, or
 # the script fails, so a Go upgrade can't silently drop or misplace the patch.
 # Afterwards `go build -a` compiles the standard library from the patched source;
@@ -72,6 +72,15 @@ edit mgcmark.go before "$(printf '\tif gp := getg(); gp.bubble != nil {')" "$(pr
 	'		return' \
 	'	}')"
 
+# 4, 5. gcGoalUtilization and gcBackgroundUtilization: the stock 0.25 constants
+#    become vars in lkgctune.go (LK_GC_MARK_PERCENT). Both change together, so
+#    the worker count, the pacer's cons/mark and runway, and the GC CPU limiter
+#    all use the same fraction.
+edit mgcpacer.go replace "$(printf '\tgcGoalUtilization = gcBackgroundUtilization')" \
+	"$(printf '\t// gcGoalUtilization is a var in lkgctune.go (LK_GC_MARK_PERCENT).')"
+edit mgcpacer.go replace "$(printf '\tgcBackgroundUtilization = 0.25')" \
+	"$(printf '\t// gcBackgroundUtilization is a var in lkgctune.go (LK_GC_MARK_PERCENT).')"
+
 cp "$here/lkgctune.go.in" "$rt/lkgctune.go"
 
-echo "apply.sh: patched $rt (LK_GC_ASSIST_MIN_KIB, LK_GC_FORCE_PERIOD_SEC, LK_GC_ASSIST_OFF_BELOW)"
+echo "apply.sh: patched $rt (LK_GC_ASSIST_MIN_KIB, LK_GC_FORCE_PERIOD_SEC, LK_GC_ASSIST_OFF_BELOW, LK_GC_MARK_PERCENT)"
