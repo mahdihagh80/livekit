@@ -15,3 +15,9 @@
 package version
 
 const Version = "1.13.11"
+
+// GoRuntimePatch names the Go runtime changes the binary was built with, or is
+// empty for a stock runtime. The Dockerfile builds with our fork of Go (the
+// LK_GC_* GC knobs and a shorter GC stop-the-world pause) and sets this to "lkgc"
+// with -ldflags -X. A stock runtime ignores the LK_GC_* environment variables.
+var GoRuntimePatch = ""
