@@ -72,6 +72,7 @@ type BytesTrackStats struct {
 	reportMu                             sync.Mutex
 	lastReportAt                         time.Time
 	done                                 core.Fuse
+	ASN                                  string
 }
 
 func NewBytesTrackStats(
@@ -153,8 +154,10 @@ func (s *BytesTrackStats) Report() {
 	if packets := s.recvMessages.Swap(0); packets > 0 {
 		recv := s.recv.Swap(0)
 		frames := s.recvFrames.Swap(0)
+		key := telemetry.StatsKeyForData(s.country, livekit.StreamType_UPSTREAM, s.pID, s.trackID)
+		key.ASN = s.ASN
 		s.telemetryListener().OnTrackStats(
-			telemetry.StatsKeyForData(s.country, livekit.StreamType_UPSTREAM, s.pID, s.trackID),
+			key,
 			&livekit.AnalyticsStat{
 				Streams: []*livekit.AnalyticsStream{
 					{
@@ -183,8 +186,10 @@ func (s *BytesTrackStats) Report() {
 	if packets := s.sendMessages.Swap(0); packets > 0 {
 		send := s.send.Swap(0)
 		frames := s.sendFrames.Swap(0)
+		key := telemetry.StatsKeyForData(s.country, livekit.StreamType_DOWNSTREAM, s.pID, s.trackID)
+		key.ASN = s.ASN
 		s.telemetryListener().OnTrackStats(
-			telemetry.StatsKeyForData(s.country, livekit.StreamType_DOWNSTREAM, s.pID, s.trackID),
+			key,
 			&livekit.AnalyticsStat{
 				Streams: []*livekit.AnalyticsStream{
 					{
