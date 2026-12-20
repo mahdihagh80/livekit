@@ -15,6 +15,7 @@
 package rtc
 
 import (
+	"github.com/livekit/livekit-server/pkg/geoip"
 	"sync"
 	"time"
 
@@ -84,6 +85,15 @@ type SubscribedTrack struct {
 }
 
 func NewSubscribedTrack(params SubscribedTrackParams) (*SubscribedTrack, error) {
+	key := telemetry.StatsKeyForTrack(
+		params.Subscriber.GetCountry(),
+		livekit.StreamType_DOWNSTREAM,
+		params.Subscriber.ID(),
+		params.MediaTrack.ID(),
+		params.MediaTrack.Source(),
+		params.MediaTrack.Kind(),
+	)
+	key.ASN = geoip.GetASOrganization(params.Subscriber.GetClientInfo().Address)
 	s := &SubscribedTrack{
 		params: params,
 		logger: params.Subscriber.GetLogger().WithComponent(sutils.ComponentSub).WithValues(
@@ -93,15 +103,8 @@ func NewSubscribedTrack(params SubscribedTrackParams) (*SubscribedTrack, error) 
 		),
 		versionGenerator: utils.NewDefaultTimedVersionGenerator(),
 		debouncer:        debounce.New(subscriptionDebounceInterval),
-		statsKey: telemetry.StatsKeyForTrack(
-			params.Subscriber.GetCountry(),
-			livekit.StreamType_DOWNSTREAM,
-			params.Subscriber.ID(),
-			params.MediaTrack.ID(),
-			params.MediaTrack.Source(),
-			params.MediaTrack.Kind(),
-		),
-		reporter: params.Subscriber.GetReporter().WithTrack(params.MediaTrack.ID().String()),
+		statsKey:         key,
+		reporter:         params.Subscriber.GetReporter().WithTrack(params.MediaTrack.ID().String()),
 	}
 
 	var rtcpFeedback []webrtc.RTCPFeedback
