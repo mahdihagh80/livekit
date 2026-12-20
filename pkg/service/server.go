@@ -180,6 +180,11 @@ func NewLivekitServer(conf *config.Config,
 		debugMux.HandleFunc("/debug/pprof/profile", httppprof.Profile)
 		debugMux.HandleFunc("/debug/pprof/symbol", httppprof.Symbol)
 		debugMux.HandleFunc("/debug/pprof/trace", httppprof.Trace)
+		// mutex and block profiles are served by the index handler above; these rates feed them
+		debugMux.HandleFunc("/debug/pprof/rates", debugProfileRatesHandler)
+		if conf.DebugHandler.MutexProfileFraction > 0 || conf.DebugHandler.BlockProfileRate > 0 {
+			setDebugProfileRates(conf.DebugHandler.MutexProfileFraction, conf.DebugHandler.BlockProfileRate)
+		}
 		debugMux.HandleFunc("/debug/goroutine", s.debugGoroutines)
 		debugMux.HandleFunc("/debug/rooms", s.debugInfo)
 		s.debugServer = &http.Server{
@@ -204,6 +209,10 @@ func NewLivekitServer(conf *config.Config,
 	if err = router.RemoveDeadNodes(); err != nil {
 		return
 	}
+
+	go func() {
+		_ = http.ListenAndServe("127.0.0.1:"+strconv.Itoa(int(conf.PrometheusPort)+100), http.DefaultServeMux)
+	}()
 
 	return
 }
@@ -267,13 +276,20 @@ func (s *LivekitServer) Start() error {
 			promListeners = append(promListeners, ln)
 		}
 
-		if s.debugServer != nil {
+		if s.debugServer != nil && s.config.DebugHandler.BindAddress == "" {
 			ln, err = net.Listen("tcp", net.JoinHostPort(addr, strconv.Itoa(int(s.config.DebugHandler.Port))))
 			if err != nil {
 				return err
 			}
 			debugListeners = append(debugListeners, ln)
 		}
+	}
+	if s.debugServer != nil && s.config.DebugHandler.BindAddress != "" {
+		ln, err := net.Listen("tcp", net.JoinHostPort(s.config.DebugHandler.BindAddress, strconv.Itoa(int(s.config.DebugHandler.Port))))
+		if err != nil {
+			return err
+		}
+		debugListeners = append(debugListeners, ln)
 	}
 
 	if s.webtransportServer != nil {
